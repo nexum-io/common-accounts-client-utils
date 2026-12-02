@@ -14,6 +14,15 @@ const BARE_ORIGIN_TRAP_RE = /\/api(\/v\d+)?\/?$/;
  * appends `/api/v1` once. Paths below are either `/internal/...` (api-key)
  * or user routes that also forward `X-Delegation-JWT` (when `getDelegationJwt` is set)
  * or legacy `X-User-Subject` (Escrow carve-out when callback is absent).
+ *
+ * Retry classes (DEV-2793):
+ *   - READ  (`GET`, plus idempotent-by-construction writes: `registerOwned`,
+ *     `replaceOwnedMembers`, `syncAccountBalances`, `reconcileAccount`) → `maxRetries`
+ *     (default 2).
+ *   - WRITE (`createAccount`, `patchAccount`, `patchAccountMeta`, `archiveAccount`,
+ *     `provisionAccount`): a 5xx / timeout does not prove nothing was applied (a repeat
+ *     could create or deploy a second Safe) → `writeMaxRetries` (default 0). A caller may
+ *     pass `options.maxRetries` per call to override.
  */
 class CoreAccountsStorageClient {
   constructor({
@@ -22,6 +31,7 @@ class CoreAccountsStorageClient {
     logger,
     timeoutMs = 30000,
     maxRetries = 2,
+    writeMaxRetries = 0,
     retryBaseDelayMs = 250,
     apiPath = '/api/v1',
     getDelegationJwt = null,
@@ -48,6 +58,7 @@ class CoreAccountsStorageClient {
     this.apiRoot = this.enabled ? `${resolvedBaseUrl}${apiPath}` : null;
     this.defaultTimeoutMs = timeoutMs;
     this.maxRetries = maxRetries;
+    this.writeMaxRetries = writeMaxRetries;
     this.retryBaseDelayMs = retryBaseDelayMs;
     this.getDelegationJwt = typeof getDelegationJwt === 'function' ? getDelegationJwt : null;
   }
@@ -149,10 +160,17 @@ class CoreAccountsStorageClient {
     );
   }
 
-  async #request(method, path, { userSubject, body, params, options = {} } = {}) {
+  async #request(method, path, {
+    userSubject, body, params, options = {}, retryClass,
+  } = {}) {
     this.#assertEnabled();
     const timeout = options.timeoutMs ?? this.defaultTimeoutMs;
-    const maxRetries = options.maxRetries ?? this.maxRetries;
+    // Default class: GET retries like a read; every other verb is a write unless the
+    // route opts in with `retryClass: 'read'` (idempotent by construction).
+    const defaultRetries = (retryClass ?? (method === 'GET' ? 'read' : 'write')) === 'read'
+      ? this.maxRetries
+      : this.writeMaxRetries;
+    const maxRetries = options.maxRetries ?? defaultRetries;
     const url = `${this.apiRoot}${path}`;
     const headers = await this.#headers(userSubject, {
       delegationJwt: options.delegationJwt,
@@ -196,7 +214,7 @@ class CoreAccountsStorageClient {
   }
 
   registerOwned(body) {
-    return this.#request('POST', '/internal/owned', { body });
+    return this.#request('POST', '/internal/owned', { body, retryClass: 'read' });
   }
 
   getOwned(query) {
@@ -204,7 +222,7 @@ class CoreAccountsStorageClient {
   }
 
   replaceOwnedMembers(ownedId, body) {
-    return this.#request('PUT', `/internal/owned/${ownedId}/members`, { body });
+    return this.#request('PUT', `/internal/owned/${ownedId}/members`, { body, retryClass: 'read' });
   }
 
   listNetworks(userSubject, query = {}) {
@@ -248,6 +266,7 @@ class CoreAccountsStorageClient {
     return this.#request('POST', `/accounts/${accountId}/balances/sync`, {
       userSubject,
       body: {},
+      retryClass: 'read',
     });
   }
 
@@ -255,6 +274,7 @@ class CoreAccountsStorageClient {
     return this.#request('POST', `/accounts/${accountId}/reconcile`, {
       userSubject,
       body: {},
+      retryClass: 'read',
     });
   }
 }

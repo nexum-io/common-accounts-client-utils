@@ -319,6 +319,57 @@ describe('CoreAccountsStorageClient', () => {
     });
   });
 
+  describe('retry classes (DEV-2793)', () => {
+    const err503 = { response: { status: 503, data: { error: { code: 'X', message: 'down' } } } };
+
+    test('write routes default to a single attempt on 5xx', async () => {
+      axios.post.mockRejectedValue(err503);
+      axios.patch = jest.fn().mockRejectedValue(err503);
+      axios.delete = jest.fn().mockRejectedValue(err503);
+      const client = buildClient();
+
+      await expect(client.createAccount('u', { name: 'a' })).rejects.toBeInstanceOf(CoreAccountsStorageError);
+      await expect(client.provisionAccount('u', 'acct-1')).rejects.toBeInstanceOf(CoreAccountsStorageError);
+      await expect(client.patchAccount('u', 'acct-1', {})).rejects.toBeInstanceOf(CoreAccountsStorageError);
+      await expect(client.patchAccountMeta('u', 'acct-1', {})).rejects.toBeInstanceOf(CoreAccountsStorageError);
+      await expect(client.archiveAccount('u', 'acct-1')).rejects.toBeInstanceOf(CoreAccountsStorageError);
+
+      expect(axios.post).toHaveBeenCalledTimes(2);
+      expect(axios.patch).toHaveBeenCalledTimes(2);
+      expect(axios.delete).toHaveBeenCalledTimes(1);
+    });
+
+    test('idempotent-by-construction routes and GET keep maxRetries', async () => {
+      axios.post.mockRejectedValue(err503);
+      axios.put = jest.fn().mockRejectedValue(err503);
+      axios.get.mockRejectedValue(err503);
+      const client = buildClient();
+
+      await expect(client.registerOwned({})).rejects.toBeInstanceOf(CoreAccountsStorageError);
+      await expect(client.syncAccountBalances('u', 'acct-1')).rejects.toBeInstanceOf(CoreAccountsStorageError);
+      await expect(client.reconcileAccount('u', 'acct-1')).rejects.toBeInstanceOf(CoreAccountsStorageError);
+      await expect(client.replaceOwnedMembers('o-1', {})).rejects.toBeInstanceOf(CoreAccountsStorageError);
+      await expect(client.getAccount('u', 'acct-1')).rejects.toBeInstanceOf(CoreAccountsStorageError);
+
+      expect(axios.post).toHaveBeenCalledTimes(9); // 3 attempts x 3 POST routes
+      expect(axios.put).toHaveBeenCalledTimes(3);
+      expect(axios.get).toHaveBeenCalledTimes(3);
+    });
+
+    test('writeMaxRetries and per-call options.maxRetries override the write default', async () => {
+      axios.post.mockRejectedValue(err503);
+
+      await expect(buildClient({ writeMaxRetries: 1 }).createAccount('u', {}))
+        .rejects.toBeInstanceOf(CoreAccountsStorageError);
+      expect(axios.post).toHaveBeenCalledTimes(2);
+
+      axios.post.mockClear();
+      await expect(buildClient().provisionAccount('u', 'acct-1', { maxRetries: 2 }))
+        .rejects.toBeInstanceOf(CoreAccountsStorageError);
+      expect(axios.post).toHaveBeenCalledTimes(3);
+    });
+  });
+
   test('sends the same correlation id and a new request id on each call', async () => {
     const { runWithCorrelation } = require('@nexum-io/common-observability-logging-package');
     axios.post.mockResolvedValue({ data: { data: { id: 'owned-1' } } });

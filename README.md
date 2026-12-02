@@ -41,6 +41,10 @@ const client = new CoreAccountsStorageClient({
 
 During migration, consumers may resolve `baseUrl` from `CORE_ACCOUNTS_STORAGE_API_ENDPOINT` instead of `CORE_ACCOUNTS_STORAGE_BASE_URL`.
 
+## Retry classes (DEV-2793)
+
+`maxRetries` (default 2, 429/5xx) applies to reads: `GET` and the idempotent-by-construction routes `registerOwned`, `replaceOwnedMembers`, `syncAccountBalances`, `reconcileAccount`. Writes that can create or deploy something (`createAccount`, `patchAccount`, `patchAccountMeta`, `archiveAccount`, `provisionAccount`) use `writeMaxRetries` (default **0**) so a delivered-but-timed-out request is not repeated. Override per call with `options.maxRetries`, or per client with `writeMaxRetries`. `maxRetries: 0` on the constructor still disables all retries. Takes effect for a consumer only after it bumps its pin to the tag carrying this change.
+
 ## Consumer ENV
 
 | Variable | Description |
