@@ -277,6 +277,22 @@ class CoreAccountsStorageClient {
       retryClass: 'read',
     });
   }
+
+  async getBySafeAddress(safeAddress, { subject } = {}) {
+    const address = String(safeAddress || '').trim();
+    if (!address) throw new Error('safeAddress is required');
+    const scoped = subject !== undefined;
+    const ownerSubject = scoped && typeof subject === 'string' ? subject.trim() : '';
+    if (scoped && !ownerSubject) throw new Error('subject must be a non-empty string');
+    const path = `/internal/safes/by-address/${encodeURIComponent(address)}`;
+    const params = scoped ? { subject: ownerSubject } : undefined;
+    try {
+      return await this.#request('GET', path, { params });
+    } catch (error) {
+      if (error && error.statusCode === 404) return null;
+      throw error;
+    }
+  }
 }
 
 module.exports = { CoreAccountsStorageClient };
