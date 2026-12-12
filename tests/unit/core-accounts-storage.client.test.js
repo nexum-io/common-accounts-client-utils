@@ -102,6 +102,76 @@ describe('CoreAccountsStorageClient', () => {
     });
   });
 
+  describe('getBySafeAddress', () => {
+    const safeAddress = '0x1111111111111111111111111111111111111111';
+
+    test('GETs /internal/safes/by-address/:address and unwraps data', async () => {
+      axios.get.mockResolvedValue({
+        data: { success: true, data: { id: 'safe-1', safeAddress } },
+      });
+      const client = buildClient();
+      const result = await client.getBySafeAddress(safeAddress);
+      expect(result).toEqual({ id: 'safe-1', safeAddress });
+      expect(axios.get).toHaveBeenCalledWith(
+        `http://accounts-storage.example:8093/api/v1/internal/safes/by-address/${encodeURIComponent(safeAddress)}`,
+        expect.objectContaining({
+          headers: expect.objectContaining({ 'api-key': 'test-api-key' }),
+        })
+      );
+      expect(axios.get.mock.calls[0][1].params).toBeUndefined();
+      expect(axios.get.mock.calls[0][1].headers['X-User-Subject']).toBeUndefined();
+    });
+
+    test('GETs with subject query when option is a non-empty string', async () => {
+      axios.get.mockResolvedValue({ data: { data: { id: 'safe-1' } } });
+      const client = buildClient();
+      await client.getBySafeAddress(safeAddress, { subject: ' user-subject-1 ' });
+      expect(axios.get).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ params: { subject: 'user-subject-1' } })
+      );
+    });
+
+    test('returns null on HTTP 404 without throwing', async () => {
+      axios.get.mockRejectedValue({
+        response: {
+          status: 404,
+          data: { error: { code: 'NOT_FOUND', message: 'safe not found' } },
+        },
+      });
+      const client = buildClient({ maxRetries: 0 });
+      const result = await client.getBySafeAddress(safeAddress);
+      expect(result).toBeNull();
+    });
+
+    test('throws when safeAddress is missing or blank', async () => {
+      const client = buildClient();
+      await expect(client.getBySafeAddress()).rejects.toThrow('safeAddress is required');
+      await expect(client.getBySafeAddress('   ')).rejects.toThrow('safeAddress is required');
+      expect(axios.get).not.toHaveBeenCalled();
+    });
+
+    test('throws when subject option is present but empty after trim', async () => {
+      const client = buildClient();
+      await expect(client.getBySafeAddress(safeAddress, { subject: '' }))
+        .rejects.toThrow('subject must be a non-empty string');
+      await expect(client.getBySafeAddress(safeAddress, { subject: '   ' }))
+        .rejects.toThrow('subject must be a non-empty string');
+      expect(axios.get).not.toHaveBeenCalled();
+    });
+
+    test('throws CoreAccountsStorageError on non-404 5xx', async () => {
+      axios.get.mockRejectedValue({
+        response: {
+          status: 500,
+          data: { error: { code: 'INTERNAL', message: 'server error' } },
+        },
+      });
+      const client = buildClient({ maxRetries: 0 });
+      await expect(client.getBySafeAddress(safeAddress)).rejects.toBeInstanceOf(CoreAccountsStorageError);
+    });
+  });
+
   describe('replaceOwnedMembers', () => {
     test('PUTs /internal/owned/:id/members without X-User-Subject', async () => {
       axios.put.mockResolvedValue({ data: { data: { id: 'owned-1', members: [] } } });
