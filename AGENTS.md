@@ -7,7 +7,7 @@ Workspace rules: [`../../AGENTS.md`](../../AGENTS.md).
 ## Verify
 
 ```bash
-npm run ci:check
+npm run ci:check   # unit tests + producer fixture parity
 ```
 
 ## Cross-cutting
