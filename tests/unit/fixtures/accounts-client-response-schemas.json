@@ -1,5 +1,5 @@
 {
-  "openapiVersion": "0.3.3",
+  "openapiVersion": "0.3.6",
   "operations": [
     {
       "method": "POST",
@@ -311,7 +311,8 @@
         "400",
         "401",
         "403",
-        "404"
+        "404",
+        "409"
       ]
     },
     {
@@ -1385,7 +1386,9 @@
           }
         }
       },
-      "errors": []
+      "errors": [
+        "409"
+      ]
     },
     {
       "method": "POST",
